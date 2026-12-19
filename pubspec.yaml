@@ -2,7 +2,7 @@ name: Edmaster
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.0.0+9
+version: 1.2.0+13
 
 
 environment:
@@ -12,17 +12,26 @@ dependencies:
   flutter:
     sdk: flutter
 
+  edmaster_kids_module:
+    path: packages/edmaster_kids_module
+
+  parapop_game:
+    path: packages/parapop_game
+
   cupertino_icons: ^1.0.8
   pinput: ^5.0.0
   http: ^1.2.0
   shared_preferences: ^2.5.4
+  
   device_info_plus: ^10.1.0
-  url_launcher: ^6.3.0
+  url_launcher: ^6.3.3
   youtube_player_flutter: ^9.1.3
   flutter_pdfview: ^1.3.2
   dio: ^5.4.0
   path_provider: ^2.1.6
-  flutter_native_splash: ^2.4.0
+  confetti: ^0.8.0
+
+
   pdfx: 2.9.2
   internet_file: ^1.2.0
   google_fonts: ^6.2.1
@@ -48,7 +57,7 @@ dependencies:
   #lottie for loading animation
   lottie: ^3.3.3
   # MUSIC PACKAGE
-  audioplayers: ^5.2.1
+  audioplayers: ^6.7.1
   permission_handler: ^12.0.1
   background_downloader: ^9.5.2
 
@@ -58,6 +67,8 @@ dependencies:
   path_provider_android: ^2.3.1
   path_provider_platform_interface: ^2.1.3
   aia_chaser: ^0.1.1
+  package_info_plus: ^9.0.1
+  file_saver: ^0.4.0
   
 dev_dependencies:
   flutter_test:
@@ -85,6 +96,12 @@ flutter:
     - assets/animations/
     - assets/images/activation_page_bg.png
     - assets/images/world_of_raptiles_bg.png
+    - assets/images/balloon_sky_backdrop.jpg
+    - assets/images/parapop_game.png
+    - assets/images/edmaster_kid.png
+    - assets/images/popspell_game.png
+    - assets/images/
+    - assets/icons/
 
   fonts:
     - family: Montserrat
@@ -93,13 +110,7 @@ flutter:
         - asset: assets/fonts/Montserrat-Bold.ttf
           weight: 700
 
-flutter_native_splash:
-  color: "#ffffff"
-  image: assets/images/logo.png
 
-  android_12:
-    image: assets/images/logo.png
-    color: "#ffffff"
 
 dependency_overrides:
   syncfusion_flutter_pdfviewer: ^26.1.42

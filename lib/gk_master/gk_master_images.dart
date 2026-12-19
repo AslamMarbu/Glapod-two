@@ -26,7 +26,8 @@ class GKMasterImagesPage extends StatefulWidget {
   State<GKMasterImagesPage> createState() => _GKMasterImagesPageState();
 }
 
-class _GKMasterImagesPageState extends State<GKMasterImagesPage> {
+class _GKMasterImagesPageState extends State<GKMasterImagesPage>
+    with SingleTickerProviderStateMixin {
   // ============================================================
   // PAGE CONTROLLER
   // ============================================================
@@ -40,11 +41,23 @@ class _GKMasterImagesPageState extends State<GKMasterImagesPage> {
   final TransformationController _transformationController =
       TransformationController();
 
+  late final AnimationController _zoomAnimationController;
+  Animation<Matrix4>? _zoomAnimation;
+
   // ============================================================
   // CURRENT INDEX
   // ============================================================
 
   int _currentIndex = 0;
+
+  // True while the current image is zoomed in.
+  // PageView navigation is disabled until the image returns to 1x.
+  bool _isZoomed = false;
+
+  // Position of the most recent double tap, relative to the image viewport.
+  Offset _doubleTapPosition = Offset.zero;
+
+  static const double _doubleTapZoomScale = 2.5;
 
   // ============================================================
   // IMAGE PRELOADING
@@ -65,6 +78,19 @@ class _GKMasterImagesPageState extends State<GKMasterImagesPage> {
     _currentIndex = widget.initialIndex;
     _pageController = PageController(initialPage: widget.initialIndex + 1);
 
+    _zoomAnimationController =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 320),
+        )..addListener(() {
+          final animation = _zoomAnimation;
+          if (animation != null) {
+            _transformationController.value = animation.value;
+          }
+        });
+
+    _transformationController.addListener(_handleTransformationChanged);
+
     // The home page can fetch the category data and preload its background
     // before navigation. Avoid issuing the same API request again.
     if (!widget.initialDataLoaded) {
@@ -84,6 +110,8 @@ class _GKMasterImagesPageState extends State<GKMasterImagesPage> {
 
   @override
   void dispose() {
+    _zoomAnimationController.dispose();
+    _transformationController.removeListener(_handleTransformationChanged);
     _pageController.dispose();
 
     _transformationController.dispose();
@@ -100,6 +128,62 @@ class _GKMasterImagesPageState extends State<GKMasterImagesPage> {
 
   void _resetZoom() {
     _transformationController.value = Matrix4.identity();
+  }
+
+  void _handleDoubleTapDown(TapDownDetails details) {
+    _doubleTapPosition = details.localPosition;
+  }
+
+  // Double-tap zooms into the exact point tapped. Double-tapping again
+  // returns the image to its original 1x position.
+  void _animateZoomTo(Matrix4 targetMatrix) {
+    _zoomAnimationController.stop();
+
+    _zoomAnimation =
+        Matrix4Tween(
+          begin: Matrix4.copy(_transformationController.value),
+          end: targetMatrix,
+        ).animate(
+          CurvedAnimation(
+            parent: _zoomAnimationController,
+            curve: Curves.easeInOutCubic,
+          ),
+        );
+
+    _zoomAnimationController
+      ..reset()
+      ..forward();
+  }
+
+  void _handleDoubleTap() {
+    final double currentScale = _transformationController.value
+        .getMaxScaleOnAxis();
+
+    if (currentScale > 1.01) {
+      _animateZoomTo(Matrix4.identity());
+      return;
+    }
+
+    final double scale = _doubleTapZoomScale;
+    final Offset focalPoint = _doubleTapPosition;
+
+    final Matrix4 targetMatrix = Matrix4.identity()
+      ..translate(focalPoint.dx * (1 - scale), focalPoint.dy * (1 - scale))
+      ..scale(scale);
+
+    _animateZoomTo(targetMatrix);
+  }
+
+  // Detect zoom changes and switch between image panning and page swiping.
+  void _handleTransformationChanged() {
+    final double scale = _transformationController.value.getMaxScaleOnAxis();
+    final bool zoomed = scale > 1.01;
+
+    if (!mounted || _isZoomed == zoomed) return;
+
+    setState(() {
+      _isZoomed = zoomed;
+    });
   }
 
   // ============================================================
@@ -461,81 +545,117 @@ class _GKMasterImagesPageState extends State<GKMasterImagesPage> {
                               child: SizedBox(
                                 width: constraints.maxWidth,
                                 height: constraints.maxHeight,
-                                child: PageView.builder(
-                                  controller: _pageController,
-                                  physics: const BouncingScrollPhysics(),
-                                  itemCount: contents.length + 2,
+                                child: Stack(
+                                  alignment: Alignment.center,
+                                  children: [
+                                    PageView.builder(
+                                      controller: _pageController,
+                                      // When zoomed, let InteractiveViewer receive
+                                      // one-finger drags instead of changing pages.
+                                      physics: _isZoomed
+                                          ? const NeverScrollableScrollPhysics()
+                                          : const BouncingScrollPhysics(),
+                                      itemCount: contents.length + 2,
 
-                                  onPageChanged: (pageIndex) {
-                                    final int realIndex =
-                                        (pageIndex - 1 + contents.length) %
-                                        contents.length;
+                                      onPageChanged: (pageIndex) {
+                                        final int realIndex =
+                                            (pageIndex - 1 + contents.length) %
+                                            contents.length;
 
-                                    _resetZoom();
+                                        _resetZoom();
 
-                                    setState(() {
-                                      _currentIndex = realIndex;
-                                    });
+                                        setState(() {
+                                          _currentIndex = realIndex;
+                                        });
 
-                                    if (pageIndex == 0) {
-                                      WidgetsBinding.instance
-                                          .addPostFrameCallback((_) {
-                                            if (mounted &&
-                                                _pageController.hasClients) {
-                                              _pageController.jumpToPage(
-                                                contents.length,
-                                              );
-                                            }
-                                          });
-                                    } else if (pageIndex ==
-                                        contents.length + 1) {
-                                      WidgetsBinding.instance
-                                          .addPostFrameCallback((_) {
-                                            if (mounted &&
-                                                _pageController.hasClients) {
-                                              _pageController.jumpToPage(1);
-                                            }
-                                          });
-                                    }
+                                        if (pageIndex == 0) {
+                                          WidgetsBinding.instance
+                                              .addPostFrameCallback((_) {
+                                                if (mounted &&
+                                                    _pageController
+                                                        .hasClients) {
+                                                  _pageController.jumpToPage(
+                                                    contents.length,
+                                                  );
+                                                }
+                                              });
+                                        } else if (pageIndex ==
+                                            contents.length + 1) {
+                                          WidgetsBinding.instance
+                                              .addPostFrameCallback((_) {
+                                                if (mounted &&
+                                                    _pageController
+                                                        .hasClients) {
+                                                  _pageController.jumpToPage(1);
+                                                }
+                                              });
+                                        }
 
-                                    _preloadNearbyImages(contents, realIndex);
-                                  },
+                                        _preloadNearbyImages(
+                                          contents,
+                                          realIndex,
+                                        );
+                                      },
 
-                                  itemBuilder: (context, pageIndex) {
-                                    final int index =
-                                        (pageIndex - 1 + contents.length) %
-                                        contents.length;
+                                      itemBuilder: (context, pageIndex) {
+                                        final int index =
+                                            (pageIndex - 1 + contents.length) %
+                                            contents.length;
 
-                                    final dynamic rawContent = contents[index];
+                                        final dynamic rawContent =
+                                            contents[index];
 
-                                    if (rawContent is! Map) {
-                                      return const SizedBox();
-                                    }
+                                        if (rawContent is! Map) {
+                                          return const SizedBox();
+                                        }
 
-                                    final Map<String, dynamic> content =
-                                        Map<String, dynamic>.from(rawContent);
+                                        final Map<String, dynamic> content =
+                                            Map<String, dynamic>.from(
+                                              rawContent,
+                                            );
 
-                                    final String imageUrl =
-                                        content['file_url']
-                                            ?.toString()
-                                            .trim() ??
-                                        '';
+                                        final String imageUrl =
+                                            content['file_url']
+                                                ?.toString()
+                                                .trim() ??
+                                            '';
 
-                                    if (imageUrl.isEmpty) {
-                                      return _buildImageError();
-                                    }
+                                        if (imageUrl.isEmpty) {
+                                          return _buildImageError();
+                                        }
 
-                                    // The transparent header takes space above the
-                                    // content image. Lift the poster slightly so its
-                                    // visual centre sits closer to the screen centre.
-                                    return Transform.translate(
-                                      offset: Offset(
-                                        0,
-                                        hasBackgroundImage ? -40 : 0,
+                                        // The transparent header takes space above the
+                                        // content image. Lift the poster slightly so its
+                                        // visual centre sits closer to the screen centre.
+                                        return Transform.translate(
+                                          offset: Offset(
+                                            0,
+                                            hasBackgroundImage ? -40 : 0,
+                                          ),
+                                          child: _buildFixedZoomImage(imageUrl),
+                                        );
+                                      },
+                                    ),
+
+                                    // Semi-transparent previous / next arrows.
+                                    if (!_isZoomed && contents.length > 1) ...[
+                                      Positioned(
+                                        left: 10,
+                                        child: _buildImageNavigationArrow(
+                                          icon: Icons.chevron_left_rounded,
+                                          onTap: _previousImage,
+                                        ),
                                       ),
-                                      child: _buildFixedZoomImage(imageUrl),
-                                    );
-                                  },
+                                      Positioned(
+                                        right: 10,
+                                        child: _buildImageNavigationArrow(
+                                          icon: Icons.chevron_right_rounded,
+                                          onTap: () =>
+                                              _nextImage(contents.length),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
                               ),
                             );
@@ -958,6 +1078,29 @@ class _GKMasterImagesPageState extends State<GKMasterImagesPage> {
     );
   }
 
+  Widget _buildImageNavigationArrow({
+    required IconData icon,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: Container(
+          width: 44,
+          height: 64,
+          decoration: BoxDecoration(
+            color: Colors.black.withOpacity(0.32),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: Colors.white.withOpacity(0.22), width: 1),
+          ),
+          child: Icon(icon, color: Colors.white.withOpacity(0.92), size: 25),
+        ),
+      ),
+    );
+  }
+
   // ============================================================
   // FIXED IMAGE + ZOOM
   // ============================================================
@@ -969,54 +1112,61 @@ class _GKMasterImagesPageState extends State<GKMasterImagesPage> {
         final double availableHeight = constraints.maxHeight;
 
         return Center(
-          child: InteractiveViewer(
-            panEnabled: false,
-            scaleEnabled: true,
-            minScale: 1.0,
-            maxScale: 4.0,
-            scaleFactor: 200.0,
-            transformationController: _transformationController,
-            boundaryMargin: EdgeInsets.zero,
-            constrained: true,
-            clipBehavior: Clip.none,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onDoubleTapDown: _handleDoubleTapDown,
+            onDoubleTap: _handleDoubleTap,
+            child: InteractiveViewer(
+              // Pan with one finger only while zoomed. At 1x, horizontal
+              // swipes remain available to PageView for image navigation.
+              panEnabled: _isZoomed,
+              scaleEnabled: true,
+              minScale: 1.0,
+              maxScale: 4.0,
+              scaleFactor: 200.0,
+              transformationController: _transformationController,
+              boundaryMargin: EdgeInsets.zero,
+              constrained: true,
+              clipBehavior: Clip.none,
 
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: availableWidth,
-                maxHeight: availableHeight,
-              ),
-              child: CachedNetworkImage(
-                imageUrl: imageUrl,
-                fadeInDuration: Duration.zero,
-                fadeOutDuration: Duration.zero,
-                useOldImageOnUrlChange: true,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: availableWidth,
+                  maxHeight: availableHeight,
+                ),
+                child: CachedNetworkImage(
+                  imageUrl: imageUrl,
+                  fadeInDuration: Duration.zero,
+                  fadeOutDuration: Duration.zero,
+                  useOldImageOnUrlChange: true,
 
-                placeholder: (context, url) {
-                  return Center(
-                    child: Lottie.asset(
-                      'assets/animations/loading_text.json',
-                      width: 225,
-                      height: 225,
+                  placeholder: (context, url) {
+                    return Center(
+                      child: Lottie.asset(
+                        'assets/animations/loading_text.json',
+                        width: 225,
+                        height: 225,
+                        fit: BoxFit.contain,
+                      ),
+                    );
+                  },
+
+                  imageBuilder: (context, imageProvider) {
+                    return Image(
+                      image: imageProvider,
+                      width: availableWidth,
+                      height: availableHeight,
                       fit: BoxFit.contain,
-                    ),
-                  );
-                },
+                      filterQuality: FilterQuality.high,
+                      gaplessPlayback: true,
+                    );
+                  },
 
-                imageBuilder: (context, imageProvider) {
-                  return Image(
-                    image: imageProvider,
-                    width: availableWidth,
-                    height: availableHeight,
-                    fit: BoxFit.contain,
-                    filterQuality: FilterQuality.high,
-                    gaplessPlayback: true,
-                  );
-                },
-
-                errorWidget: (context, url, error) {
-                  debugPrint('GK MASTER IMAGE ERROR: $error');
-                  return _buildImageError();
-                },
+                  errorWidget: (context, url, error) {
+                    debugPrint('GK MASTER IMAGE ERROR: $error');
+                    return _buildImageError();
+                  },
+                ),
               ),
             ),
           ),

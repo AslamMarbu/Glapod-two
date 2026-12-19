@@ -208,7 +208,7 @@ class AuthService {
     required String email,
     required String otp,
   }) async {
-    final url = Uri.parse('$baseUrl/api/student/verify-otp');
+    final url = Uri.parse('$baseUrl/api/student/forgot-password/verify-otp');
     try {
       final response = await http.post(
         url,

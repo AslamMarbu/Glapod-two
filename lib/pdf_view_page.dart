@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -9,7 +10,6 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfx/pdfx.dart';
 
-import 'widgets.dart/appbar_page.dart';
 import 'utils/file_utils.dart';
 
 /// PDF reader that renders pages as high-resolution PNG images.
@@ -21,6 +21,8 @@ class PdfViewerPage extends StatefulWidget {
   final bool isLocal;
   final String? downloadUrl;
   final bool allowDownload;
+  final List<Widget> customActions;
+  final String downloadFolderPath;
 
   const PdfViewerPage({
     super.key,
@@ -29,6 +31,8 @@ class PdfViewerPage extends StatefulWidget {
     this.isLocal = false,
     this.downloadUrl,
     this.allowDownload = false,
+    this.customActions = const [],
+    this.downloadFolderPath = 'General',
   });
 
   @override
@@ -57,15 +61,27 @@ class _PdfViewerPageState extends State<PdfViewerPage>
   int _totalPages = 0;
   int _currentPage = 1;
 
+  static const MethodChannel _downloadsChannel = MethodChannel(
+    'com.edmaster.learning/downloads',
+  );
+
   final Map<int, Uint8List> _pageImages = {};
   final Map<int, Uint8List> _pagePreviews = {};
+  // Original PDF dimensions are required so zoom boundaries follow the
+  // actual page edges, not a viewport-sized wrapper.
+  final Map<int, Size> _pageSizes = {};
   final Map<int, String> _pageErrors = {};
   final Set<int> _renderingPages = {};
   final Set<int> _renderingHighResolutionPages = {};
   bool _isZoomed = false;
+  // Tracks the page/orientation whose initial centered position was applied.
+  String? _appliedInitialPositionKey;
+  String? _scheduledInitialPositionKey;
+  Offset _initialPageOffset = Offset.zero;
   Offset _doubleTapPosition = Offset.zero;
   late final AnimationController _zoomAnimationController;
   Animation<Matrix4>? _zoomAnimation;
+  OverlayEntry? _downloadNotification;
 
   @override
   void initState() {
@@ -95,6 +111,7 @@ class _PdfViewerPageState extends State<PdfViewerPage>
       _currentPage = 1;
       _pageImages.clear();
       _pagePreviews.clear();
+      _pageSizes.clear();
       _pageErrors.clear();
       _renderingPages.clear();
       _renderingHighResolutionPages.clear();
@@ -323,27 +340,35 @@ class _PdfViewerPageState extends State<PdfViewerPage>
 
     PdfPage? page;
     try {
-      page = await document.getPage(pageNumber);
-      final preview = await page.render(
-        width: page.width * _previewRenderScale,
-        height: page.height * _previewRenderScale,
+      final renderedPage = await document.getPage(pageNumber);
+      page = renderedPage;
+
+      // Capture dimensions in non-nullable local variables before callbacks.
+      final double pageWidth = renderedPage.width;
+      final double pageHeight = renderedPage.height;
+
+      final preview = await renderedPage.render(
+        width: pageWidth * _previewRenderScale,
+        height: pageHeight * _previewRenderScale,
         format: PdfPageImageFormat.png,
         quality: 100,
         backgroundColor: '#FFFFFF',
       );
-      if (preview == null)
+
+      if (preview == null) {
         throw Exception('Renderer returned an empty preview.');
+      }
       if (!mounted || !identical(document, _document)) return;
 
       // Show the page as soon as this lightweight preview is ready.
       setState(() {
         _pagePreviews[pageNumber] = preview.bytes;
+        _pageSizes[pageNumber] = Size(pageWidth, pageHeight);
         _pageErrors.remove(pageNumber);
         _pruneImageCache();
       });
 
-      // Upgrade to a sharper image in the background. This does not block
-      // opening the PDF or using pinch-to-zoom on the preview.
+      // Upgrade to a sharper image in the background.
       unawaited(_renderHighResolutionPage(pageNumber, document));
     } catch (error, stackTrace) {
       debugPrint('PDF PAGE $pageNumber PREVIEW ERROR: $error\n$stackTrace');
@@ -373,10 +398,14 @@ class _PdfViewerPageState extends State<PdfViewerPage>
 
     PdfPage? page;
     try {
-      page = await document.getPage(pageNumber);
-      final rendered = await page.render(
-        width: page.width * _renderScale,
-        height: page.height * _renderScale,
+      final renderedPage = await document.getPage(pageNumber);
+      page = renderedPage;
+      final double pageWidth = renderedPage.width;
+      final double pageHeight = renderedPage.height;
+
+      final rendered = await renderedPage.render(
+        width: pageWidth * _renderScale,
+        height: pageHeight * _renderScale,
         format: PdfPageImageFormat.png,
         quality: 100,
         backgroundColor: '#FFFFFF',
@@ -428,6 +457,7 @@ class _PdfViewerPageState extends State<PdfViewerPage>
     final keep = <int>{_currentPage - 1, _currentPage, _currentPage + 1};
     _pageImages.removeWhere((page, _) => !keep.contains(page));
     _pagePreviews.removeWhere((page, _) => !keep.contains(page));
+    _pageSizes.removeWhere((page, _) => !keep.contains(page));
     _pageErrors.removeWhere((page, _) => !keep.contains(page));
   }
 
@@ -438,6 +468,7 @@ class _PdfViewerPageState extends State<PdfViewerPage>
     _zoomAnimationController.stop();
     _zoomAnimation = null;
     _transformationController.value = Matrix4.identity();
+    _appliedInitialPositionKey = null;
     setState(() {
       _currentPage = pageNumber;
       _pruneImageCache();
@@ -464,7 +495,14 @@ class _PdfViewerPageState extends State<PdfViewerPage>
       key: ValueKey(_pdfPath),
       controller: _pageController,
       scrollDirection: Axis.horizontal,
-      physics: const PageScrollPhysics(),
+      // Disable page swiping while the current PDF page is zoomed.
+      // InteractiveViewer will handle horizontal and vertical panning instead.
+      // In landscape the page itself owns touch gestures so pinch-to-zoom
+      // cannot be mistaken for a horizontal PageView swipe. Page navigation
+      // remains available through the page-number / jump-to-page control.
+      physics: _isZoomed
+          ? const NeverScrollableScrollPhysics()
+          : const PageScrollPhysics(),
       itemCount: _totalPages,
       onPageChanged: _onPageChanged,
       itemBuilder: (context, index) {
@@ -523,76 +561,204 @@ class _PdfViewerPageState extends State<PdfViewerPage>
 
         return LayoutBuilder(
           builder: (context, constraints) {
-            final viewportWidth = constraints.maxWidth;
-            final viewportHeight = constraints.maxHeight;
-            final boundary = constraints.biggest.longestSide;
+            // Portrait keeps a small reading margin. Landscape uses the
+            // complete available width and starts at the top of the screen.
+            // The Scaffold has already accounted for the app bar in portrait;
+            // landscape hides the app bar and uses immersive system UI.
+            final horizontalSpacing = _isLandscape ? 48.0 : 8.0;
+            final topSpacing = _isLandscape ? 0.6 : 6.0;
+            final bottomSpacing = _isLandscape ? 0.0 : 12.0;
 
-            return SizedBox(
-              width: viewportWidth,
-              height: viewportHeight,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onDoubleTapDown: (details) {
-                  // This position is local to the same full-size viewport
-                  // that InteractiveViewer uses.
-                  _doubleTapPosition = details.localPosition;
-                },
-                onDoubleTap: () {
-                  if (_isZoomed) {
-                    _animateToTransformation(Matrix4.identity());
-                    return;
-                  }
+            final viewportWidth = math.max(
+              1.0,
+              constraints.maxWidth - horizontalSpacing * 2,
+            );
+            final viewportHeight = math.max(
+              1.0,
+              constraints.maxHeight - topSpacing - bottomSpacing,
+            );
 
-                  const zoomScale = 2.0;
-                  final tap = _doubleTapPosition;
+            // Landscape: fit the PDF to the full screen width. Its height is
+            // calculated from the original PDF aspect ratio, so long pages
+            // extend below the viewport and can be panned vertically.
+            // Portrait: fit the complete page inside the available viewport.
+            final pageSize =
+                _pageSizes[pageNumber] ?? Size(viewportWidth, viewportHeight);
+            final widthScale = viewportWidth / pageSize.width;
+            final fitScale = _isLandscape
+                ? widthScale
+                : math.min(widthScale, viewportHeight / pageSize.height);
+            final pageDisplayWidth = pageSize.width * fitScale;
+            final pageDisplayHeight = pageSize.height * fitScale;
 
-                  // With Alignment.topLeft, the transformation coordinates
-                  // match the viewport coordinates directly.
-                  final scenePoint = _transformationController.toScene(tap);
+            // InteractiveViewer with unconstrained:false keeps the page's
+            // natural dimensions, but does not automatically center a page
+            // that is smaller than the viewport. Apply an initial translation
+            // once per page/orientation so portrait pages are centered in the
+            // space between the app bar and bottom system area. Landscape
+            // remains top-aligned and full-width.
+            final landscapeForLayout = _isLandscape;
+            final positionKey =
+                '$pageNumber-${landscapeForLayout ? 'landscape' : 'portrait'}';
+            final initialOffset = Offset(
+              math.max(0.0, (viewportWidth - pageDisplayWidth) / 2),
+              landscapeForLayout
+                  ? 0.0
+                  : math.max(0.0, (viewportHeight - pageDisplayHeight) / 2),
+            );
+            _initialPageOffset = initialOffset;
 
-                  // Keep the point that was tapped at the same screen
-                  // position while scaling around it.
-                  final target = Matrix4.identity()
-                    ..translate(tap.dx, tap.dy)
-                    ..scale(zoomScale)
-                    ..translate(-scenePoint.dx, -scenePoint.dy);
+            if (_appliedInitialPositionKey != positionKey &&
+                _scheduledInitialPositionKey != positionKey) {
+              _scheduledInitialPositionKey = positionKey;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (_scheduledInitialPositionKey == positionKey) {
+                  _scheduledInitialPositionKey = null;
+                }
+                if (!mounted ||
+                    pageNumber != _currentPage ||
+                    landscapeForLayout != _isLandscape) {
+                  return;
+                }
 
-                  _animateToTransformation(target);
-                },
-                child: InteractiveViewer(
-                  transformationController: _transformationController,
-                  minScale: 1.0,
-                  maxScale: 6.0,
+                // Do not overwrite a gesture/zoom that began before this
+                // post-frame callback ran.
+                if (_transformationController.value.getMaxScaleOnAxis() <=
+                    1.01) {
+                  _transformationController.value = Matrix4.identity()
+                    ..translate(initialOffset.dx, initialOffset.dy);
+                }
+                _appliedInitialPositionKey = positionKey;
+                // Keep the page as a static, correctly aligned image until
+                // its initial transform is ready. This avoids a one-frame
+                // jump from the top-left when a new page becomes active.
+                if (mounted && pageNumber == _currentPage) {
+                  setState(() {});
+                }
+              });
+            }
 
-                  // The page cannot be dragged at normal size.
-                  // Panning is enabled automatically after zooming.
-                  panEnabled: _isZoomed,
-                  scaleEnabled: true,
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                horizontalSpacing,
+                topSpacing,
+                horizontalSpacing,
+                bottomSpacing,
+              ),
+              child: SizedBox(
+                width: viewportWidth,
+                height: viewportHeight,
+                child: ClipRect(
+                  child:
+                      pageNumber == _currentPage &&
+                          _appliedInitialPositionKey == positionKey
+                      ? GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onDoubleTapDown: (details) {
+                            _doubleTapPosition = details.localPosition;
+                          },
+                          onDoubleTap: () {
+                            // Preserve the original portrait behaviour:
+                            // double-tap toggles between fitted and 2x zoom.
+                            if (_isZoomed) {
+                              final resetTransform = Matrix4.identity()
+                                ..translate(
+                                  _initialPageOffset.dx,
+                                  _initialPageOffset.dy,
+                                );
+                              _animateToTransformation(resetTransform);
+                              return;
+                            }
 
-                  // Top-left alignment keeps tap-to-scene coordinates
-                  // predictable for double-tap zoom.
-                  alignment: Alignment.topLeft,
-                  constrained: true,
-                  boundaryMargin: EdgeInsets.all(boundary),
-                  clipBehavior: Clip.hardEdge,
-                  child: SizedBox(
-                    width: viewportWidth,
-                    height: viewportHeight,
-                    child: Image.memory(
-                      bytes,
-                      fit: BoxFit.contain,
-                      filterQuality: FilterQuality.high,
-                      gaplessPlayback: true,
-                      errorBuilder: (context, error, stackTrace) {
-                        return const Center(
-                          child: Text(
-                            'Could not display this page image.',
-                            style: TextStyle(color: Colors.black87),
+                            const zoomScale = 2.0;
+                            final tap = _doubleTapPosition;
+                            final scenePoint = _transformationController
+                                .toScene(tap);
+                            final target = Matrix4.identity()
+                              ..translate(tap.dx, tap.dy)
+                              ..scale(zoomScale)
+                              ..translate(-scenePoint.dx, -scenePoint.dy);
+                            _animateToTransformation(target);
+                          },
+                          child: InteractiveViewer(
+                            transformationController: _transformationController,
+                            // Keep portrait's original 1x minimum. Only
+                            // landscape permits pinch zoom-out to 55%.
+                            minScale: _isLandscape ? 0.55 : 1.0,
+                            maxScale: 6.0,
+                            // Landscape needs one-finger vertical panning
+                            // because a width-fitted page is taller than
+                            // the screen. Portrait pans only after zooming.
+                            panEnabled: _isLandscape || _isZoomed,
+                            scaleEnabled: true,
+                            // The initial translation handles centering.
+                            // A top-left origin avoids applying a second
+                            // implicit center offset during scaling.
+                            alignment: Alignment.topLeft,
+                            constrained: false,
+                            boundaryMargin: EdgeInsets.zero,
+                            clipBehavior: Clip.hardEdge,
+                            onInteractionEnd: (details) {
+                              if (!_isLandscape) return;
+                              final scale = _transformationController.value
+                                  .getMaxScaleOnAxis();
+                              if (scale < 1.0) {
+                                // Keep a zoomed-out landscape page centered
+                                // whenever it becomes smaller than viewport.
+                                final dx = math.max(
+                                  0.0,
+                                  (viewportWidth - pageDisplayWidth * scale) /
+                                      2,
+                                );
+                                final dy = math.max(
+                                  0.0,
+                                  (viewportHeight - pageDisplayHeight * scale) /
+                                      2,
+                                );
+                                _transformationController.value =
+                                    Matrix4.identity()
+                                      ..translate(dx, dy)
+                                      ..scale(scale);
+                              }
+                            },
+                            child: SizedBox(
+                              width: pageDisplayWidth,
+                              height: pageDisplayHeight,
+                              child: Image.memory(
+                                bytes,
+                                fit: BoxFit.fill,
+                                filterQuality: FilterQuality.high,
+                                gaplessPlayback: true,
+                                errorBuilder: (context, error, stackTrace) {
+                                  return const Center(
+                                    child: Text(
+                                      'Could not display this page image.',
+                                      style: TextStyle(color: Colors.black87),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
                           ),
-                        );
-                      },
-                    ),
-                  ),
+                        )
+                      : Align(
+                          // Neighbouring PageView pages are painted as
+                          // static previews. Only the active page owns the
+                          // shared InteractiveViewer transformation controller.
+                          alignment: _isLandscape
+                              ? Alignment.topCenter
+                              : Alignment.center,
+                          child: SizedBox(
+                            width: pageDisplayWidth,
+                            height: pageDisplayHeight,
+                            child: Image.memory(
+                              bytes,
+                              fit: BoxFit.fill,
+                              filterQuality: FilterQuality.high,
+                              gaplessPlayback: true,
+                            ),
+                          ),
+                        ),
                 ),
               ),
             );
@@ -610,6 +776,10 @@ class _PdfViewerPageState extends State<PdfViewerPage>
       ]);
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
       if (!mounted) return;
+      _zoomAnimationController.stop();
+      _zoomAnimation = null;
+      _transformationController.value = Matrix4.identity();
+      _appliedInitialPositionKey = null;
       setState(() {
         _isLandscape = false;
         _isFullscreen = false;
@@ -621,6 +791,10 @@ class _PdfViewerPageState extends State<PdfViewerPage>
       ]);
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
       if (!mounted) return;
+      _zoomAnimationController.stop();
+      _zoomAnimation = null;
+      _transformationController.value = Matrix4.identity();
+      _appliedInitialPositionKey = null;
       setState(() {
         _isLandscape = true;
         _isFullscreen = true;
@@ -633,6 +807,10 @@ class _PdfViewerPageState extends State<PdfViewerPage>
       _isFullscreen ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky,
     );
     if (!mounted) return;
+    _zoomAnimationController.stop();
+    _zoomAnimation = null;
+    _transformationController.value = Matrix4.identity();
+    _appliedInitialPositionKey = null;
     setState(() => _isFullscreen = !_isFullscreen);
   }
 
@@ -688,21 +866,37 @@ class _PdfViewerPageState extends State<PdfViewerPage>
       );
       return;
     }
+
+    if (Platform.isIOS) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'iPhone does not provide a shared Downloads folder. '
+            'Use the Files save option instead.',
+          ),
+        ),
+      );
+      return;
+    }
+
     String? stagingPath;
 
     try {
       if (!mounted) return;
       setState(() => _isDownloading = true);
 
-      final directory = await getApplicationDocumentsDirectory();
-      final downloadDirectory = Directory('${directory.path}/EdMaster_PDFs');
-      if (!await downloadDirectory.exists()) {
-        await downloadDirectory.create(recursive: true);
+      // Create a temporary validated copy first. FileSaver then places it
+      // in the public Downloads/EdMaster folder using Android MediaStore.
+      final directory = await getTemporaryDirectory();
+      final stagingDirectory = Directory(
+        '${directory.path}/edmaster_pdf_downloads',
+      );
+      if (!await stagingDirectory.exists()) {
+        await stagingDirectory.create(recursive: true);
       }
 
-      final savePath =
-          '${downloadDirectory.path}/${_safeTitle(widget.title)}.pdf';
-      stagingPath = '$savePath.download.part';
+      final fileName = _safeTitle(widget.title);
+      stagingPath = '${stagingDirectory.path}/$fileName.pdf';
       final stagingFile = File(stagingPath);
       if (await stagingFile.exists()) await stagingFile.delete();
 
@@ -724,83 +918,225 @@ class _PdfViewerPageState extends State<PdfViewerPage>
       }
 
       await _validatePdfFile(stagingFile);
-      final destination = File(savePath);
-      if (await destination.exists()) await destination.delete();
-      await stagingFile.rename(savePath);
+
+      final savedLocation = await _downloadsChannel
+          .invokeMethod<String>('savePdfToDownloads', {
+            'sourcePath': stagingPath,
+            'fileName': '$fileName.pdf',
+            'folderPath': widget.downloadFolderPath,
+          });
 
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('PDF saved successfully\n$savePath'),
-          duration: const Duration(seconds: 4),
-        ),
-      );
+
+      if (savedLocation != null && savedLocation.isNotEmpty) {
+        _showDownloadNotification('PDF downloaded successfully');
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Download could not be completed.')),
+        );
+      }
     } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Download failed: $error')));
+    } finally {
       if (stagingPath != null) {
         final staging = File(stagingPath);
+
         if (await staging.exists()) {
           try {
             await staging.delete();
           } catch (_) {}
         }
       }
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Download failed: $error')));
-    } finally {
-      if (mounted) setState(() => _isDownloading = false);
+
+      if (mounted) {
+        setState(() => _isDownloading = false);
+      }
     }
   }
 
   PreferredSizeWidget? _buildAppBar() {
     if (_isLandscape || _isFullscreen) return null;
-    return CustomAppBar(
-      height: 60,
-      title: widget.title,
-      isDashboard: false,
-      customActions: [
+
+    // Keep the app bar focused on the document title and page search.
+    return AppBar(
+      toolbarHeight: 60,
+      backgroundColor: const Color(0xFF0A6ED1),
+      foregroundColor: Colors.white,
+      elevation: 2,
+      centerTitle: false,
+      titleSpacing: 16,
+      title: Text(
+        widget.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 17,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      actions: [
         IconButton(
-          tooltip: 'Jump to page',
-          icon: const Icon(Icons.find_in_page, color: Colors.white),
+          tooltip: 'Search / Go to page',
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.search, size: 23),
           onPressed: _totalPages > 0 && !_isLoading
               ? _showGoToPageDialog
               : null,
         ),
-        if (_totalPages > 0)
-          Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: Center(
-              child: Text(
-                '$_currentPage/$_totalPages',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
+        const SizedBox(width: 8),
+      ],
+    );
+  }
+
+  Widget _buildReaderToolbar() {
+    if (_isLandscape || _isFullscreen || _totalPages == 0) {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE6EAF0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.045),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < 380;
+
+          return Row(
+            children: [
+              Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 9 : 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEAF3FF),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.menu_book_rounded,
+                      color: Color(0xFF0A6ED1),
+                      size: 17,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      '$_currentPage / $_totalPages',
+                      style: const TextStyle(
+                        color: Color(0xFF174A7E),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildToolbarAction(
+                        icon: Icons.stay_current_landscape_rounded,
+                        label: 'Landscape',
+                        onPressed: _toggleOrientation,
+                      ),
+                      if (widget.allowDownload) ...[
+                        const SizedBox(width: 7),
+                        _buildToolbarAction(
+                          icon: Icons.download_rounded,
+                          label: _isDownloading ? 'Saving...' : 'Download',
+                          onPressed: _isDownloading ? null : _downloadPdf,
+                          isLoading: _isDownloading,
+                        ),
+                      ],
+                      if (widget.customActions.isNotEmpty) ...[
+                        const SizedBox(width: 7),
+                        ...widget.customActions.map(
+                          (action) => Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: IconTheme(
+                              data: const IconThemeData(
+                                color: Color(0xFF38536F),
+                                size: 21,
+                              ),
+                              child: action,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildToolbarAction({
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+    bool isLoading = false,
+  }) {
+    return Material(
+      color: const Color(0xFFF3F6FA),
+      borderRadius: BorderRadius.circular(11),
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(11),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isLoading)
+                const SizedBox(
+                  width: 17,
+                  height: 17,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Color(0xFF0A6ED1),
+                  ),
+                )
+              else
+                Icon(icon, size: 18, color: const Color(0xFF38536F)),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: Color(0xFF29445F),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
           ),
-        IconButton(
-          tooltip: 'Landscape',
-          icon: const Icon(Icons.stay_current_landscape, color: Colors.white),
-          onPressed: _toggleOrientation,
         ),
-        if (widget.allowDownload)
-          IconButton(
-            tooltip: 'Download PDF',
-            onPressed: _isDownloading ? null : _downloadPdf,
-            icon: _isDownloading
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      color: Colors.white,
-                      strokeWidth: 2,
-                    ),
-                  )
-                : const Icon(Icons.download, color: Colors.white),
-          ),
-      ],
+      ),
     );
   }
 
@@ -899,6 +1235,8 @@ class _PdfViewerPageState extends State<PdfViewerPage>
       DeviceOrientation.portraitDown,
     ]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    _downloadNotification?.remove();
+    _downloadNotification = null;
     super.dispose();
   }
 
@@ -910,22 +1248,108 @@ class _PdfViewerPageState extends State<PdfViewerPage>
       body: SafeArea(
         top: false,
         bottom: true,
-        child: Stack(
-          fit: StackFit.expand,
+        child: Column(
           children: [
-            if (_isLoading)
-              _buildLoadingView()
-            else if (_hasError)
-              _buildErrorView()
-            else
-              ColoredBox(
-                color: const Color(0xFFF5F5F2),
-                child: _buildPdfPages(),
+            if (!_isLoading && !_hasError) _buildReaderToolbar(),
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (_isLoading)
+                    _buildLoadingView()
+                  else if (_hasError)
+                    _buildErrorView()
+                  else
+                    ColoredBox(
+                      color: const Color(0xFFF5F5F2),
+                      child: _buildPdfPages(),
+                    ),
+                  _buildLandscapePortraitButton(),
+                ],
               ),
-            _buildLandscapePortraitButton(),
+            ),
           ],
         ),
       ),
     );
+  }
+
+  void _showDownloadNotification(String message) {
+    _downloadNotification?.remove();
+    _downloadNotification = null;
+
+    final overlay = Overlay.of(context);
+
+    late OverlayEntry entry;
+
+    entry = OverlayEntry(
+      builder: (context) => Positioned(
+        top: MediaQuery.of(context).padding.top + 8,
+        left: 16,
+        right: 16,
+        child: Material(
+          color: Colors.transparent,
+          child: SafeArea(
+            bottom: false,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              decoration: BoxDecoration(
+                color: const Color(0xFF16834A),
+                borderRadius: BorderRadius.circular(12),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.22),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.check_circle, color: Colors.white, size: 25),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      message,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () {
+                      entry.remove();
+                      if (identical(_downloadNotification, entry)) {
+                        _downloadNotification = null;
+                      }
+                    },
+                    icon: const Icon(
+                      Icons.close,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    _downloadNotification = entry;
+    overlay.insert(entry);
+
+    Future.delayed(const Duration(seconds: 1), () {
+      if (entry.mounted) {
+        entry.remove();
+      }
+
+      if (identical(_downloadNotification, entry)) {
+        _downloadNotification = null;
+      }
+    });
   }
 }

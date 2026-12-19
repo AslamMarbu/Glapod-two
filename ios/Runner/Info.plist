@@ -47,19 +47,18 @@
 		<true/>
 		<key>UIStatusBarHidden</key>
 		<false/>
-
 	</dict>
 	<key>NSAppTransportSecurity</key>
-    <dict>
-      <key>NSAllowsArbitraryLoads</key>
-      <true/>
-    </dict>
-    <dict>
-        <key>NSPhotoLibraryUsageDescription</key>
-        <string>We need access to your gallery to update your profile picture.</string>
-        <key>NSCameraUsageDescription</key>
-        <string>We need access to your camera to take a profile picture.</string>
-        <key>NSMicrophoneUsageDescription</key>
-        <string>Used for video if required (optional for just photos).</string>
-    </dict>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+	<dict>
+		<key>NSPhotoLibraryUsageDescription</key>
+		<string>We need access to your gallery to update your profile picture.</string>
+		<key>NSCameraUsageDescription</key>
+		<string>We need access to your camera to take a profile picture.</string>
+		<key>NSMicrophoneUsageDescription</key>
+		<string>Used for video if required (optional for just photos).</string>
+	</dict>
 </plist>

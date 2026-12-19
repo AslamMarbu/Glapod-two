@@ -45,7 +45,16 @@ class NotesProvider with ChangeNotifier {
   Future<File?> _downloadInternal(String url) async {
     try {
       final file = await FileUtils.downloadFile(url);
-      if (file == null) debugPrint('Notes download failed => $url');
+
+      if (file == null) {
+        debugPrint('CHAPTER NOTES DOWNLOAD FAILED');
+        debugPrint('FAILED URL: $url');
+      } else {
+        debugPrint('CHAPTER NOTES DOWNLOAD SUCCESS');
+        debugPrint('LOCAL FILE: ${file.path}');
+        debugPrint('FILE SIZE: ${await file.length()}');
+      }
+
       return file;
     } catch (e) {
       debugPrint('Notes download error => $e');
@@ -61,10 +70,41 @@ class NotesProvider with ChangeNotifier {
     try {
       final List<dynamic> rawData = await StudentService.fetchNotes(chapterId);
       final List<dynamic> cleanData = jsonDecode(jsonEncode(rawData));
-      _notes = cleanData.map((item) => Map<String, dynamic>.from(item)).toList();
+      _notes = cleanData
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
     } catch (e) {
       _notes = [];
       debugPrint('Notes Provider Error => $e');
+    } finally {
+      _isFetchingList = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> fetchMenuContents(dynamic chapterId, dynamic menuId) async {
+    _isFetchingList = true;
+    _notes = [];
+    notifyListeners();
+
+    try {
+      final List<dynamic> rawData = await StudentService.fetchMenuContents(
+        chapterId,
+        menuId,
+      );
+
+      _notes = rawData.map((item) {
+        final Map<String, dynamic> content = Map<String, dynamic>.from(item);
+
+        return {
+          ...content,
+          'note_url': content['note_url'] ?? content['files'],
+          'title': content['title'] ?? 'Study Material',
+        };
+      }).toList();
+    } catch (e) {
+      _notes = [];
+      debugPrint('Menu Contents Provider Error => $e');
     } finally {
       _isFetchingList = false;
       notifyListeners();

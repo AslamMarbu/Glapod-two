@@ -1,0 +1,31 @@
+name: parapop_game
+description: ParaPop! — Complete native Flutter English vocabulary & spelling parachute game package (1,000 words, 160 3D WebP icons, Owl logo, stickers, offline WAV SFX & Indian-English voice).
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+  flutter: '>=3.16.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  flutter_tts: ^4.2.0
+  confetti: ^0.8.0
+  shared_preferences: ^2.3.2
+  audioplayers: ^6.1.0
+  http: ^1.2.2
+  crypto: ^3.0.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/
+    - assets/icons/
+    - assets/audio/

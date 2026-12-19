@@ -173,9 +173,6 @@ class _RegisterPageState extends State<RegisterPage> {
 
       if (response['status'] == true) {
         String displayMsg = response['message'] ?? 'OTP sent successfully';
-        if (response['otp'] != null) {
-          displayMsg = "$displayMsg: ${response['otp']}";
-        }
 
         Messenger.show(
           context,

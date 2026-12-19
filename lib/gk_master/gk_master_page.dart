@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:lottie/lottie.dart';
@@ -50,6 +51,9 @@ class _GKMasterHomePageState extends State<GKMasterHomePage> {
   final Set<String> _preloadingImages = <String>{};
   final Set<String> _preloadedImages = <String>{};
 
+  // Prevent multiple category taps while the next page is being prepared.
+  bool _isOpeningCategory = false;
+
   // ============================================================
   // INIT
   // ============================================================
@@ -85,53 +89,85 @@ class _GKMasterHomePageState extends State<GKMasterHomePage> {
   // ============================================================
 
   Future<void> _openCategory(Map<String, dynamic> category) async {
+    // Ignore additional taps until the selected category page is pushed.
+    if (_isOpeningCategory) return;
+
     final dynamic categoryId = category['id'];
+    if (categoryId == null) return;
 
-    if (categoryId == null) {
-      return;
-    }
+    setState(() {
+      _isOpeningCategory = true;
+    });
 
-    // Fetch the selected category contents before opening the image page.
-    // The API response contains category.background_image.
-    final provider = context.read<GKMasterProvider>();
-
-    await provider.loadCategoryContents(categoryId);
-
+    // Allow Flutter to paint the full-page loading overlay before starting
+    // the API request and image decoding work.
+    await WidgetsBinding.instance.endOfFrame;
     if (!mounted) return;
 
-    // Preload and decode the background before navigation so it is ready
-    // when GKMasterImagesPage is first displayed.
-    final dynamic rawCategory = provider.selectedCategory?['category'];
+    try {
+      final provider = context.read<GKMasterProvider>();
 
-    final String backgroundImage = rawCategory is Map
-        ? rawCategory['background_image']?.toString().trim() ?? ''
-        : '';
+      // Load the selected category contents. The response contains
+      // category.background_image.
+      await provider.loadCategoryContents(categoryId);
 
-    if (backgroundImage.isNotEmpty) {
-      try {
-        await precacheImage(
-          CachedNetworkImageProvider(backgroundImage),
-          context,
-        );
-        debugPrint('GK MASTER BACKGROUND PRELOADED: $backgroundImage');
-      } catch (e) {
-        // Continue to the image page even if preloading fails.
-        debugPrint('GK MASTER BACKGROUND PRELOAD ERROR: $e');
+      if (!mounted) return;
+
+      final dynamic rawCategory = provider.selectedCategory?['category'];
+      final String backgroundImage = rawCategory is Map
+          ? rawCategory['background_image']?.toString().trim() ?? ''
+          : '';
+
+      // Decode the background image before navigating, so the image page
+      // does not appear with an empty or unfinished background.
+      if (backgroundImage.isNotEmpty) {
+        try {
+          await precacheImage(
+            CachedNetworkImageProvider(backgroundImage),
+            context,
+          );
+          debugPrint('GK MASTER BACKGROUND PRELOADED: $backgroundImage');
+        } catch (e) {
+          // Do not block navigation if the background image cannot load.
+          debugPrint('GK MASTER BACKGROUND PRELOAD ERROR: $e');
+        }
+      }
+
+      if (!mounted) return;
+
+      // Push the page while the overlay is still visible. The overlay belongs
+      // to this page, so it will be underneath the newly opened image page.
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => GKMasterImagesPage(
+            categoryId: categoryId,
+            categoryName: category['category']?.toString() ?? '',
+            initialDataLoaded: true,
+          ),
+        ),
+      );
+    } catch (e, stackTrace) {
+      debugPrint('GK MASTER CATEGORY OPEN ERROR: $e');
+      debugPrintStack(stackTrace: stackTrace);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('Unable to open this category. Please try again.'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isOpeningCategory = false;
+        });
       }
     }
-
-    if (!mounted) return;
-
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => GKMasterImagesPage(
-          categoryId: categoryId,
-          categoryName: category['category']?.toString() ?? '',
-          initialDataLoaded: true,
-        ),
-      ),
-    );
   }
 
   // ============================================================
@@ -318,112 +354,148 @@ class _GKMasterHomePageState extends State<GKMasterHomePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF7F8FA),
-      body: SafeArea(
-        child: Consumer<GKMasterProvider>(
-          builder: (context, provider, child) {
-            // ----------------------------------------------------
-            // LOADING
-            // ----------------------------------------------------
+      body: Stack(
+        children: [
+          SafeArea(
+            child: Consumer<GKMasterProvider>(
+              builder: (context, provider, child) {
+                // ----------------------------------------------------
+                // LOADING
+                // ----------------------------------------------------
 
-            if (provider.isLoadingCategories && provider.categories.isEmpty) {
-              return _buildLoading();
-            }
-
-            // ----------------------------------------------------
-            // EMPTY
-            // ----------------------------------------------------
-
-            if (provider.categories.isEmpty) {
-              return _buildEmptyState(provider);
-            }
-
-            final List<dynamic> categories = provider.categories;
-
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (!mounted) return;
-
-              _startAutoSlider(categories.length);
-            });
-
-            return RefreshIndicator(
-              color: const Color(0xFF3F51B5),
-
-              onRefresh: () async {
-                await provider.refreshCategories();
-
-                if (!mounted) {
-                  return;
+                if (provider.isLoadingCategories &&
+                    provider.categories.isEmpty) {
+                  return _buildLoading();
                 }
 
-                _lastCategoryCount = 0;
+                // ----------------------------------------------------
+                // EMPTY
+                // ----------------------------------------------------
 
-                _aroundUsTimer?.cancel();
-                _aroundUsTimer = null;
-
-                _aroundUsIndex = 0;
-
-                _preloadingImages.clear();
-                _preloadedImages.clear();
-
-                if (_aroundUsController.hasClients) {
-                  _aroundUsController.jumpToPage(0);
+                if (provider.categories.isEmpty) {
+                  return _buildEmptyState(provider);
                 }
+
+                final List<dynamic> categories = provider.categories;
+
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+
+                  _startAutoSlider(categories.length);
+                });
+
+                return RefreshIndicator(
+                  color: const Color(0xFF3F51B5),
+
+                  onRefresh: () async {
+                    await provider.refreshCategories();
+
+                    if (!mounted) {
+                      return;
+                    }
+
+                    _lastCategoryCount = 0;
+
+                    _aroundUsTimer?.cancel();
+                    _aroundUsTimer = null;
+
+                    _aroundUsIndex = 0;
+
+                    _preloadingImages.clear();
+                    _preloadedImages.clear();
+
+                    if (_aroundUsController.hasClients) {
+                      _aroundUsController.jumpToPage(0);
+                    }
+                  },
+
+                  child: CustomScrollView(
+                    physics: const BouncingScrollPhysics(),
+
+                    slivers: [
+                      // ------------------------------------------------
+                      // TOP BAR
+                      // ------------------------------------------------
+                      SliverToBoxAdapter(child: _buildTopBar()),
+
+                      // ------------------------------------------------
+                      // SECTION
+                      // ------------------------------------------------
+                      SliverToBoxAdapter(
+                        child: _buildSectionHeading(title: 'World Around Us'),
+                      ),
+
+                      // ------------------------------------------------
+                      // FEATURED SLIDER
+                      // ------------------------------------------------
+                      SliverToBoxAdapter(
+                        child: _buildFeaturedSlider(
+                          categories: categories,
+                          controller: _aroundUsController,
+                          currentIndex: _aroundUsIndex,
+                          onPageChanged: (index) {
+                            setState(() {
+                              _aroundUsIndex = index;
+                            });
+
+                            _precacheNearby(categories, index);
+                          },
+                        ),
+                      ),
+
+                      // ------------------------------------------------
+                      // INDICATOR
+                      // ------------------------------------------------
+                      SliverToBoxAdapter(
+                        child: _buildCategoryIndicator(
+                          categories.length,
+                          _aroundUsIndex,
+                        ),
+                      ),
+
+                      // ------------------------------------------------
+                      // ALL CATEGORIES
+                      // ------------------------------------------------
+                      SliverToBoxAdapter(
+                        child: _buildAllCategories(categories),
+                      ),
+
+                      const SliverToBoxAdapter(child: SizedBox(height: 35)),
+                    ],
+                  ),
+                );
               },
+            ),
+          ),
 
-              child: CustomScrollView(
-                physics: const BouncingScrollPhysics(),
+          // Full-page loading layer shown while category data and its
+          // background image are being prepared.
+          if (_isOpeningCategory) _buildCategoryOpeningOverlay(),
+        ],
+      ),
+    );
+  }
 
-                slivers: [
-                  // ------------------------------------------------
-                  // TOP BAR
-                  // ------------------------------------------------
-                  SliverToBoxAdapter(child: _buildTopBar()),
-
-                  // ------------------------------------------------
-                  // SECTION
-                  // ------------------------------------------------
-                  SliverToBoxAdapter(
-                    child: _buildSectionHeading(title: 'World Around Us'),
-                  ),
-
-                  // ------------------------------------------------
-                  // FEATURED SLIDER
-                  // ------------------------------------------------
-                  SliverToBoxAdapter(
-                    child: _buildFeaturedSlider(
-                      categories: categories,
-                      controller: _aroundUsController,
-                      currentIndex: _aroundUsIndex,
-                      onPageChanged: (index) {
-                        setState(() {
-                          _aroundUsIndex = index;
-                        });
-
-                        _precacheNearby(categories, index);
-                      },
-                    ),
-                  ),
-
-                  // ------------------------------------------------
-                  // INDICATOR
-                  // ------------------------------------------------
-                  SliverToBoxAdapter(
-                    child: _buildCategoryIndicator(
-                      categories.length,
-                      _aroundUsIndex,
-                    ),
-                  ),
-
-                  // ------------------------------------------------
-                  // ALL CATEGORIES
-                  // ------------------------------------------------
-                  SliverToBoxAdapter(child: _buildAllCategories(categories)),
-
-                  const SliverToBoxAdapter(child: SizedBox(height: 35)),
-                ],
+  Widget _buildCategoryOpeningOverlay() {
+    return Positioned.fill(
+      child: AbsorbPointer(
+        absorbing: true,
+        child: ClipRect(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+            child: Container(
+              color: Colors.white.withOpacity(0.58),
+              alignment: Alignment.center,
+              child: SizedBox(
+                width: 280,
+                height: 280,
+                child: Lottie.asset(
+                  'assets/animations/loading_text.json',
+                  fit: BoxFit.contain,
+                ),
               ),
-            );
-          },
+            ),
+          ),
         ),
       ),
     );

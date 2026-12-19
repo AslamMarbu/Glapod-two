@@ -9,6 +9,8 @@ import 'services/student_service.dart';
 import 'activate_continue_page.dart';
 import 'profile.dart';
 import 'package:lottie/lottie.dart';
+import 'services/app_update_service.dart';
+import 'mandatory_update_page.dart';
 
 class SplashScreen extends StatefulWidget {
   final bool isLoggedIn;
@@ -28,27 +30,70 @@ class _SplashScreenState extends State<SplashScreen> {
   }
 
   Future<void> _startAppFlow() async {
-    // 1. Minimum delay for branding visibility
+    // 1. Minimum splash delay
     await Future.delayed(const Duration(seconds: 2));
 
-    // 2. If not logged in, go straight to Login
+    if (!mounted) return;
+
+    // 2. CHECK APP VERSION BEFORE LOGIN OR STUDENT NAVIGATION
+    try {
+      debugPrint("Checking EdMaster app version...");
+
+      final update = await AppUpdateService.checkUpdate();
+
+      debugPrint("CURRENT VERSION: ${update['current_version']}");
+      debugPrint("LATEST VERSION: ${update['latest_version']}");
+      debugPrint("MINIMUM VERSION: ${update['minimum_version']}");
+
+      if (update['update_required'] == true) {
+        debugPrint("MANDATORY UPDATE REQUIRED");
+
+        _goTo(
+          MandatoryUpdatePage(
+            storeUrl: update['store_url'],
+            latestVersion: update['latest_version'],
+            releaseNotes: update['release_notes'],
+          ),
+        );
+
+        return;
+      }
+
+      debugPrint("APP VERSION IS UP TO DATE");
+    } catch (e) {
+      debugPrint("App version check failed: $e");
+
+      // If the server is temporarily unavailable,
+      // continue using the existing app flow.
+    }
+
+    if (!mounted) return;
+
+    // 3. Existing login navigation
     if (!widget.isLoggedIn) {
       _goTo(const MyHomePage());
       return;
     }
 
-    // 3. LOGGED IN: Sync profile to check if trial/license expired overnight
+    // 4. Existing profile synchronization
     setState(() => _isSyncing = true);
+
     try {
       await StudentService.syncStudentProfile();
     } catch (e) {
       debugPrint("Sync failed, using last known local data: $e");
     } finally {
-      if (mounted) setState(() => _isSyncing = false);
+      if (mounted) {
+        setState(() => _isSyncing = false);
+      }
     }
 
-    // 4. Determine Navigation based on fresh LocalStorage data
+    if (!mounted) return;
+
+    // 5. Existing student data
     final student = await LocalStorageService.getStudent();
+
+    if (!mounted) return;
 
     debugPrint("===== SPLASH STUDENT =====");
     debugPrint("KEY: ${student?['key']}");
@@ -59,6 +104,8 @@ class _SplashScreenState extends State<SplashScreen> {
 
     final LicenseStatus status = await LocalStorageService.getLicenseStatus();
 
+    if (!mounted) return;
+
     debugPrint("LICENSE STATUS: $status");
 
     if (student == null) {
@@ -66,17 +113,21 @@ class _SplashScreenState extends State<SplashScreen> {
       return;
     }
 
+    // 6. Existing license navigation
     switch (status) {
       case LicenseStatus.needProfileUpdate:
-        _goTo(const ProfilePage()); // Valid license, but no class selected
+        _goTo(const ProfilePage());
         break;
+
       case LicenseStatus.activated:
         _goTo(const StudentDashboardPage());
         break;
+
       case LicenseStatus.trialing:
         _goTo(const FreeTrialPage());
         break;
-      default: // expired or trialExpired
+
+      default:
         _goTo(const ActivateContinuePage());
         break;
     }

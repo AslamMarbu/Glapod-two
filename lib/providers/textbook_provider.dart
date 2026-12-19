@@ -77,10 +77,13 @@ class TextbookProvider extends ChangeNotifier {
         await FileUtils.deleteCachedFile(url);
       }
 
-      // First download attempt.
-      for (int attempt = 1; attempt <= 2; attempt++) {
+      // Retry temporary network/server failures. Keep the provider in its
+      // loading state until all attempts have completed.
+      const int maxAttempts = 3;
+
+      for (int attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
-          debugPrint('Textbook download attempt $attempt/2: $url');
+          debugPrint('Textbook download attempt $attempt/$maxAttempts: $url');
 
           final file = await FileUtils.downloadFile(url);
 
@@ -97,13 +100,16 @@ class TextbookProvider extends ChangeNotifier {
           debugPrint('Textbook download attempt $attempt failed: $e');
         }
 
-        // Only a short delay before the final retry.
-        if (attempt == 1) {
-          await Future.delayed(const Duration(milliseconds: 500));
+        // Small backoff gives a transient connection/server issue time
+        // to recover before the next attempt.
+        if (attempt < maxAttempts) {
+          final delay = Duration(milliseconds: attempt * 800);
+          debugPrint('Retrying textbook download in ${delay.inMilliseconds}ms');
+          await Future.delayed(delay);
         }
       }
 
-      debugPrint('Textbook download failed: $url');
+      debugPrint('Textbook download failed after $maxAttempts attempts: $url');
       return null;
     } catch (e, stackTrace) {
       debugPrint('Textbook provider error: $e');
