@@ -1,0 +1,16 @@
+name: parapop_example
+description: Example host Flutter app demonstrating 1-line integration of the parapop_game package.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  parapop_game:
+    path: ../
+
+flutter:
+  uses-material-design: true

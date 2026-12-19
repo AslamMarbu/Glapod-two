@@ -13,6 +13,7 @@ class SubjectCard extends StatefulWidget {
   final List<dynamic> textbooksList;
   final String subjectName;
   final String classId;
+  final String className;
   final List<dynamic>? chapters;
   final String? imageUrl;
 
@@ -42,6 +43,7 @@ class SubjectCard extends StatefulWidget {
     required this.onExpansionChanged,
     required this.onNavigateToChapters,
     required this.primaryColor,
+    this.className = '',
   });
 
   @override
@@ -64,6 +66,7 @@ class _SubjectCardState extends State<SubjectCard> {
             subjectId: widget.subjectId,
             subjectName: widget.subjectName,
             chapters: widget.chapters!,
+            className: widget.className,
           ),
         ),
       );
@@ -105,6 +108,7 @@ class _SubjectCardState extends State<SubjectCard> {
             ? TextbookListingPage(
                 subjectName: widget.subjectName,
                 textbooks: widget.textbooksList,
+                className: widget.className,
               )
             : null,
       },

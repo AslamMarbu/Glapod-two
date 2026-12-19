@@ -10,6 +10,7 @@ class VideoProvider with ChangeNotifier {
 
   int? _selectedLanguageId;
   String _selectedLanguageName = "";
+  int _videoRequestId = 0;
 
   // Getters
   List<dynamic> get languages => _languages;
@@ -52,6 +53,9 @@ class VideoProvider with ChangeNotifier {
   Future<void> loadVideos(dynamic chapterId) async {
     if (_selectedLanguageId == null) return;
 
+    final int requestId = ++_videoRequestId;
+    final int? requestedLanguageId = _selectedLanguageId;
+
     _isVideosLoading = true;
     _videos = [];
     notifyListeners();
@@ -70,15 +74,23 @@ class VideoProvider with ChangeNotifier {
       debugPrint("Videos returned: ${result.length}");
       debugPrint("Video data: $result");
 
-      _videos = result;
+      // Ignore an older response if the user has already switched language.
+      if (requestId == _videoRequestId &&
+          requestedLanguageId == _selectedLanguageId) {
+        _videos = result;
+      }
     } catch (e, stackTrace) {
       debugPrint("VIDEO FETCH ERROR: $e");
       debugPrint("$stackTrace");
 
-      _videos = [];
+      if (requestId == _videoRequestId) {
+        _videos = [];
+      }
     } finally {
-      _isVideosLoading = false;
-      notifyListeners();
+      if (requestId == _videoRequestId) {
+        _isVideosLoading = false;
+        notifyListeners();
+      }
     }
   }
 

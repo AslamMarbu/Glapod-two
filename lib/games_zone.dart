@@ -3,6 +3,11 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:Edmaster/spelling_quiz.dart';
 import 'package:Edmaster/word_space_game.dart';
 import 'widgets.dart/appbar_page.dart';
+import 'package:Edmaster/pop_spell/pop_spell.dart';
+import 'package:Edmaster/storage/local_storage_service.dart';
+
+import 'package:edmaster_kids_module/edmaster_kids_module.dart';
+import 'package:parapop_game/parapop_game.dart';
 
 class GamesZonePage extends StatefulWidget {
   const GamesZonePage({super.key});
@@ -11,27 +16,58 @@ class GamesZonePage extends StatefulWidget {
   State<GamesZonePage> createState() => _GamesZonePageState();
 }
 
-class _GamesZonePageState extends State<GamesZonePage> {
+class _GamesZonePageState extends State<GamesZonePage>
+    with WidgetsBindingObserver {
   final AudioPlayer _audioPlayer = AudioPlayer();
   bool _isMuted = false; // 1. Added mute state tracker
+  bool _isAppInForeground = true;
+  bool _isGameOpen = false;
 
   // Updated layout mapping with rich gradients and crisp contrasting colors matching image_93451d.png
   final List<Map<String, dynamic>> games = [
     {
-      "title": "Color Fill",
-      "subtitle": "Fun coloring game for kids",
-      "image": "assets/images/color_fill.png",
-      "score": 120,
+      "title": "First Write",
+      "subtitle": "Learn ABC, Numbers and Roman Numerals",
+      "image": "assets/images/edmaster_kid.png",
+      "score": 0,
       "stars": 5,
       "gradient": const LinearGradient(
-        colors: [Color(0xFFFFC64B), Color(0xFFE88905)],
+        colors: [Color(0xFFFF9A56), Color(0xFFFF5D8F)],
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
       ),
-      "btnIconColor": const Color(0xFFE88905),
+      "btnIconColor": const Color(0xFFFF5D8F),
     },
     {
-      "title": "Spelling Quiz",
+      "title": "PopSpell",
+      "subtitle": "Pop balloons and improve your spelling",
+      "image": "assets/images/popspell_game.png",
+      "score": 0,
+      "stars": 5,
+      "gradient": const LinearGradient(
+        colors: [Color(0xFF43C6E8), Color(0xFF2468C9)],
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+      ),
+      "btnIconColor": const Color(0xFF2468C9),
+    },
+
+    {
+      "title": "ParaPop!",
+      "subtitle": "Catch parachutes and improve your vocabulary",
+      "image": "assets/images/parapop_game.png",
+      "score": 0,
+      "stars": 5,
+      "gradient": const LinearGradient(
+        colors: [Color(0xFF40C4FF), Color(0xFF536DFE)],
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+      ),
+      "btnIconColor": const Color(0xFF536DFE),
+    },
+
+    {
+      "title": "SpellQuiz",
       "subtitle": "Learn correct spelling",
       "image": "assets/images/spelling_quizz.png",
       "score": 340,
@@ -43,8 +79,9 @@ class _GamesZonePageState extends State<GamesZonePage> {
       ),
       "btnIconColor": const Color(0xFF7B41F5),
     },
+
     {
-      "title": "Word Space",
+      "title": "BrainBox",
       "subtitle": "Build words and improve vocabulary",
       "image": "assets/images/wordspace.png",
       "score": 280,
@@ -56,12 +93,55 @@ class _GamesZonePageState extends State<GamesZonePage> {
       ),
       "btnIconColor": const Color(0xFF1F9E68),
     },
+
+    {
+      "title": "Little Artist",
+      "subtitle": "Fun coloring game for kids",
+      "image": "assets/images/color_fill.png",
+      "score": 120,
+      "stars": 5,
+      "gradient": const LinearGradient(
+        colors: [Color(0xFFFFC64B), Color(0xFFE88905)],
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+      ),
+      "btnIconColor": const Color(0xFFE88905),
+    },
   ];
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     playBackgroundMusic();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isAppInForeground = state == AppLifecycleState.resumed;
+
+    if (_isAppInForeground) {
+      _resumeMusicIfAllowed();
+    } else {
+      _audioPlayer.pause();
+    }
+  }
+
+  Future<void> _resumeMusicIfAllowed() async {
+    if (!mounted || _isMuted || !_isAppInForeground || _isGameOpen) return;
+    await _audioPlayer.resume();
+  }
+
+  Future<void> _openGame(Future<dynamic> Function() openGame) async {
+    _isGameOpen = true;
+    await _audioPlayer.pause();
+
+    try {
+      await openGame();
+    } finally {
+      _isGameOpen = false;
+      await _resumeMusicIfAllowed();
+    }
   }
 
   Future<void> playBackgroundMusic() async {
@@ -80,8 +160,40 @@ class _GamesZonePageState extends State<GamesZonePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _audioPlayer.dispose();
     super.dispose();
+  }
+
+  Future<void> _openPopSpell() async {
+    final studentData = await LocalStorageService.getStudent();
+
+    if (!mounted) return;
+
+    final String? studentId =
+        studentData?['id']?.toString() ??
+        studentData?['student_id']?.toString();
+
+    if (studentId == null || studentId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Unable to identify the logged-in student.'),
+        ),
+      );
+      return;
+    }
+
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PopSpellGame(
+          studentId: studentId,
+          onExit: () {
+            Navigator.pop(context);
+          },
+        ),
+      ),
+    );
   }
 
   void _showLevelSelector(BuildContext context) {
@@ -292,13 +404,35 @@ class _GamesZonePageState extends State<GamesZonePage> {
         borderRadius: BorderRadius.circular(28),
         child: InkWell(
           onTap: () {
-            if (game['title'] == "Spelling Quiz") {
+            if (game['title'] == "First Write") {
+              _openGame(
+                () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const EdMasterKidsModule(
+                      initialChildName: 'Little Star',
+                    ),
+                  ),
+                ),
+              );
+            } else if (game['title'] == "SpellQuiz") {
               _showLevelSelector(context);
-            } else if (game['title'] == "Word Space") {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const WordSpaceGamePage(),
+            } else if (game['title'] == "BrainBox") {
+              _openGame(
+                () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const WordSpaceGamePage(),
+                  ),
+                ),
+              );
+            } else if (game['title'] == "PopSpell") {
+              _openGame(() => _openPopSpell());
+            } else if (game['title'] == "ParaPop!") {
+              _openGame(
+                () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const ParaPopHomeScreen()),
                 ),
               );
             }
@@ -421,9 +555,11 @@ class _GamesZonePageState extends State<GamesZonePage> {
       onTap: () {
         Navigator.pop(context);
 
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => QuizGamePage(level: level)),
+        _openGame(
+          () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => QuizGamePage(level: level)),
+          ),
         );
       },
       child: Container(

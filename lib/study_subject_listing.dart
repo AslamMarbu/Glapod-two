@@ -52,22 +52,6 @@ class _StudyState extends State<Study> {
 
   final Map<String, Color> _subjectColors = {};
 
-  final Map<String, int> _subjectOrder = {
-    "Physics": 1,
-    "Chemistry": 2,
-    "Biology": 3,
-    "Mathematics": 4,
-    "History": 5,
-    "Geography": 6,
-    "Economics": 7,
-    "Political Science": 8,
-    "Civics": 8,
-    "Political Science/Civics": 8,
-    "English": 9,
-    "Hindi": 10,
-    "Sanskrit": 11,
-  };
-
   @override
   void initState() {
     super.initState();
@@ -100,20 +84,6 @@ class _StudyState extends State<Study> {
   Widget build(BuildContext context) {
     final studyProvider = context.watch<StudyProvider>();
     final subjects = List<Map<String, dynamic>>.from(studyProvider.subjects);
-
-    subjects.sort((a, b) {
-      final nameA = (a["subject"] ?? "").toString().trim();
-      final nameB = (b["subject"] ?? "").toString().trim();
-
-      final orderA = _subjectOrder[nameA] ?? 999;
-      final orderB = _subjectOrder[nameB] ?? 999;
-
-      if (orderA != orderB) {
-        return orderA.compareTo(orderB);
-      }
-
-      return nameA.compareTo(nameB);
-    });
     final screenHeight = MediaQuery.of(context).size.height;
 
     return Scaffold(
@@ -176,6 +146,7 @@ class _StudyState extends State<Study> {
                     ),
                     subjectId: item['id'].toString(),
                     subjectName: subjectName,
+                    className: _className,
                     imageUrl: item['image_url'],
                     syllabusUrl: item['syllabus_url'],
                     textbooksList: textbooks,

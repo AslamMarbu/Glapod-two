@@ -18,6 +18,7 @@ class CustomAppBar extends StatefulWidget implements PreferredSizeWidget {
   final Widget? trailingWidget;
   final PreferredSizeWidget? bottom;
   final List<Widget>? customActions;
+  final bool autoScrollTitle;
 
   final int? postId;
   final String? bookmarkType;
@@ -41,6 +42,7 @@ class CustomAppBar extends StatefulWidget implements PreferredSizeWidget {
     this.shareText,
     this.trailingWidget,
     this.customActions,
+    this.autoScrollTitle = false,
   });
 
   @override
@@ -228,17 +230,27 @@ class _CustomAppBarState extends State<CustomAppBar> {
       mainAxisAlignment: MainAxisAlignment.center,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          widget.title ?? "",
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          softWrap: false,
-          style: GoogleFonts.nunito(
-            fontWeight: FontWeight.w700,
-            fontSize: 20,
-            color: Colors.white,
+        if (widget.autoScrollTitle)
+          _AutoScrollingTitle(
+            title: widget.title ?? '',
+            style: GoogleFonts.nunito(
+              fontWeight: FontWeight.w700,
+              fontSize: 20,
+              color: Colors.white,
+            ),
+          )
+        else
+          Text(
+            widget.title ?? '',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            softWrap: false,
+            style: GoogleFonts.nunito(
+              fontWeight: FontWeight.w700,
+              fontSize: 20,
+              color: Colors.white,
+            ),
           ),
-        ),
 
         if (hasSubtitle) ...[
           const SizedBox(height: 2),
@@ -318,5 +330,90 @@ class _CustomAppBarState extends State<CustomAppBar> {
       ];
     }
     return null;
+  }
+}
+
+class _AutoScrollingTitle extends StatefulWidget {
+  final String title;
+  final TextStyle style;
+
+  const _AutoScrollingTitle({required this.title, required this.style});
+
+  @override
+  State<_AutoScrollingTitle> createState() => _AutoScrollingTitleState();
+}
+
+class _AutoScrollingTitleState extends State<_AutoScrollingTitle> {
+  final ScrollController _scrollController = ScrollController();
+
+  bool _isDisposed = false;
+
+  @override
+  void initState() {
+    super.initState();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _startScrolling();
+    });
+  }
+
+  Future<void> _startScrolling() async {
+    while (mounted && !_isDisposed) {
+      await Future.delayed(const Duration(milliseconds: 1200));
+
+      if (!mounted || !_scrollController.hasClients) return;
+
+      final maxScroll = _scrollController.position.maxScrollExtent;
+
+      // Short titles do not need scrolling.
+      if (maxScroll <= 2) return;
+
+      await _scrollController.animateTo(
+        maxScroll,
+        duration: Duration(
+          milliseconds: (maxScroll * 35).round().clamp(2500, 9000),
+        ),
+        curve: Curves.linear,
+      );
+
+      if (!mounted || _isDisposed) return;
+
+      await Future.delayed(const Duration(milliseconds: 1000));
+
+      if (!mounted || !_scrollController.hasClients) return;
+
+      _scrollController.jumpTo(0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _isDisposed = true;
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 32,
+      child: SingleChildScrollView(
+        controller: _scrollController,
+        scrollDirection: Axis.horizontal,
+        physics: const NeverScrollableScrollPhysics(),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.only(right: 60),
+            child: Text(
+              widget.title,
+              maxLines: 1,
+              softWrap: false,
+              style: widget.style,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

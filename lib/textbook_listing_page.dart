@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:lottie/lottie.dart';
 import 'package:Edmaster/pdf_view_page.dart';
 
 import '../providers/textbook_provider.dart';
@@ -10,11 +11,13 @@ import 'widgets.dart/document_card.dart';
 class TextbookListingPage extends StatefulWidget {
   final String subjectName;
   final List<dynamic> textbooks;
+  final String className;
 
   const TextbookListingPage({
     super.key,
     required this.subjectName,
     required this.textbooks,
+    this.className = '',
   });
 
   @override
@@ -22,6 +25,17 @@ class TextbookListingPage extends StatefulWidget {
 }
 
 class _TextbookListingPageState extends State<TextbookListingPage> {
+  bool _isDownloading = false;
+  bool _isLoadingDialogVisible = false;
+
+  String get _downloadFolderPath {
+    final className = widget.className.trim();
+
+    return className.isEmpty
+        ? widget.subjectName
+        : '$className/${widget.subjectName}';
+  }
+
   // ---------------------------------------------------------------------------
   // REMOVE DUPLICATE CHAPTERS
   // ---------------------------------------------------------------------------
@@ -29,7 +43,6 @@ class _TextbookListingPageState extends State<TextbookListingPage> {
   List<dynamic> _removeDuplicateTextbooks(List<dynamic> textbooks) {
     final List<dynamic> uniqueTextbooks = [];
 
-    // Stores already displayed chapter keys.
     final Set<String> displayedChapters = {};
 
     for (final dynamic book in textbooks) {
@@ -57,15 +70,6 @@ class _TextbookListingPageState extends State<TextbookListingPage> {
           .toString()
           .trim();
 
-      /*
-       * Priority:
-       * 1. Chapter ID
-       * 2. Chapter number + title
-       * 3. File URL
-       *
-       * This prevents the same chapter from being displayed multiple times.
-       */
-
       String uniqueKey;
 
       if (chapterId.isNotEmpty && chapterId != 'null') {
@@ -78,7 +82,6 @@ class _TextbookListingPageState extends State<TextbookListingPage> {
         uniqueKey = 'file_${fileUrl.toLowerCase()}';
       }
 
-      // Ignore duplicate chapter.
       if (displayedChapters.contains(uniqueKey)) {
         debugPrint('Duplicate textbook skipped: $uniqueKey');
         continue;
@@ -103,6 +106,8 @@ class _TextbookListingPageState extends State<TextbookListingPage> {
     String url,
     String title,
   ) async {
+    if (_isDownloading) return;
+
     if (url.isEmpty || url == 'null') {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -113,9 +118,10 @@ class _TextbookListingPageState extends State<TextbookListingPage> {
       return;
     }
 
-    // Flutter Web cannot use dart:io File paths or the native path_provider
-    // cache. Pass the remote URL directly; PdfViewerPage loads bytes on web.
-    // Android/iOS keep the existing 24-hour local file-cache flow.
+    // -----------------------------------------------------------------------
+    // FLUTTER WEB
+    // -----------------------------------------------------------------------
+
     if (kIsWeb) {
       if (!mounted) return;
 
@@ -128,45 +134,204 @@ class _TextbookListingPageState extends State<TextbookListingPage> {
             allowDownload: true,
             title: title,
             isLocal: false,
+            downloadFolderPath: _downloadFolderPath,
           ),
         ),
       );
+
       return;
     }
+
+    // -----------------------------------------------------------------------
+    // ANDROID / IOS DOWNLOAD
+    // -----------------------------------------------------------------------
 
     debugPrint('TEXTBOOK BUTTON TAPPED');
     debugPrint('TEXTBOOK URL => $url');
 
-    debugPrint('TEXTBOOK URL => $url');
+    setState(() {
+      _isDownloading = true;
+    });
 
-    final file = await provider.getBook(url);
+    _showTextbookLoadingDialog();
 
-    debugPrint('TEXTBOOK RESULT => ${file?.path ?? "NULL"}');
-    debugPrint('TEXTBOOK RESULT => ${file?.path ?? "NULL"}');
+    try {
+      final file = await provider.getBook(url);
 
-    if (!mounted) return;
+      // User closed the popup while the download was running.
+      if (!mounted || !_isDownloading) return;
 
-    if (file == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Unable to download textbook. Please try again.'),
+      debugPrint('TEXTBOOK RESULT => ${file?.path ?? "NULL"}');
+
+      // Close loading popup before opening PDF or showing an error.
+      _hideTextbookLoadingDialog();
+
+      if (!mounted) return;
+
+      setState(() {
+        _isDownloading = false;
+      });
+
+      if (file == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Unable to download textbook. Please try again.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+
+        return;
+      }
+
+      final downloadedFile = file;
+
+      // Open PDF viewer.
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => PdfViewerPage(
+            url: downloadedFile.path,
+            downloadUrl: url,
+            allowDownload: true,
+            title: title,
+            isLocal: true,
+            downloadFolderPath: _downloadFolderPath,
+          ),
         ),
       );
-      return;
-    }
+    } catch (error, stackTrace) {
+      debugPrint('TEXTBOOK DOWNLOAD ERROR: $error');
+      debugPrint('TEXTBOOK STACK TRACE: $stackTrace');
 
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => PdfViewerPage(
-          url: file.path,
-          downloadUrl: url,
-          allowDownload: true,
-          title: title,
-          isLocal: true,
-        ),
-      ),
+      if (!mounted) return;
+
+      if (_isDownloading) {
+        _hideTextbookLoadingDialog();
+
+        setState(() {
+          _isDownloading = false;
+        });
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Unable to download textbook. Please try again.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        _hideTextbookLoadingDialog();
+
+        if (_isDownloading) {
+          setState(() {
+            _isDownloading = false;
+          });
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // TEXTBOOK DOWNLOAD LOADING POPUP
+  // ---------------------------------------------------------------------------
+
+  void _showTextbookLoadingDialog() {
+    if (!mounted || _isLoadingDialogVisible) return;
+
+    _isLoadingDialogVisible = true;
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return PopScope(
+          canPop: false,
+          child: Dialog(
+            backgroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // CLOSE BUTTON
+                  Align(
+                    alignment: Alignment.topRight,
+                    child: IconButton(
+                      onPressed: () {
+                        _isLoadingDialogVisible = false;
+
+                        // Do not reset _isDownloading here.
+                        // The download is still running.
+
+                        Navigator.of(dialogContext).pop();
+                      },
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: Colors.grey,
+                        size: 24,
+                      ),
+                      tooltip: 'Close',
+                    ),
+                  ),
+
+                  // DOWNLOAD ANIMATION
+                  Lottie.asset(
+                    'assets/animations/download_loader.json',
+                    width: 145,
+                    height: 145,
+                    fit: BoxFit.contain,
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  const Text(
+                    'Downloading textbook...',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1E293B),
+                    ),
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  Text(
+                    'Text books are sourced from the official NCERT website and may occasionally be unavailable when their servers are busy.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.5,
+                      color: Colors.grey.shade600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // HIDE DOWNLOAD POPUP
+  // ---------------------------------------------------------------------------
+
+  void _hideTextbookLoadingDialog() {
+    if (!mounted || !_isLoadingDialogVisible) return;
+
+    _isLoadingDialogVisible = false;
+
+    final navigator = Navigator.of(context, rootNavigator: true);
+
+    if (navigator.canPop()) {
+      navigator.pop();
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -184,11 +349,13 @@ class _TextbookListingPageState extends State<TextbookListingPage> {
 
     return Scaffold(
       backgroundColor: const Color(0xFFF1FAF2),
+
       appBar: CustomAppBar(
         height: 40,
         title: '${widget.subjectName} Textbooks',
         isDashboard: false,
       ),
+
       body: uniqueTextbooks.isEmpty
           ? const Center(
               child: Text(
@@ -206,9 +373,9 @@ class _TextbookListingPageState extends State<TextbookListingPage> {
                   return const SizedBox.shrink();
                 }
 
-                // -------------------------------------------------------------
+                // -----------------------------------------------------------
                 // TEXTBOOK DATA
-                // -------------------------------------------------------------
+                // -----------------------------------------------------------
 
                 final String fileUrl = (book['file'] ?? '').toString().trim();
 
@@ -227,17 +394,17 @@ class _TextbookListingPageState extends State<TextbookListingPage> {
                     .toString()
                     .trim();
 
-                // -------------------------------------------------------------
+                // -----------------------------------------------------------
                 // SKIP INVALID FILE
-                // -------------------------------------------------------------
+                // -----------------------------------------------------------
 
                 if (fileUrl.isEmpty || fileUrl == 'null') {
                   return const SizedBox.shrink();
                 }
 
-                // -------------------------------------------------------------
+                // -----------------------------------------------------------
                 // DISPLAY TEXT
-                // -------------------------------------------------------------
+                // -----------------------------------------------------------
 
                 final String title =
                     chapterTitle.isNotEmpty && chapterTitle != 'null'

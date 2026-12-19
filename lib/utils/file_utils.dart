@@ -17,6 +17,11 @@ class FileUtils {
 
   static const Duration cacheExpiration = Duration(hours: 24);
   static const Duration abandonedPartialExpiration = Duration(hours: 1);
+
+  // A slow connection may take time, but a stalled request must not hang
+  // forever. Stream timeout is an idle timeout (time without receiving data).
+  static const Duration requestTimeout = Duration(seconds: 40);
+  static const Duration downloadIdleTimeout = Duration(seconds: 45);
   static const String _cacheDirectoryName = 'edmaster_download_cache';
 
   static final Map<String, Future<File?>> _activeDownloads = {};
@@ -177,7 +182,14 @@ class FileUtils {
       debugPrint('DOWNLOAD START => $url');
 
       // Use the shared client instead of creating a new client each time.
-      final response = await _httpClient.send(request);
+      final response = await _httpClient.send(request).timeout(requestTimeout);
+
+      debugPrint('========== CHAPTER PDF DOWNLOAD ==========');
+      debugPrint('URL: $url');
+      debugPrint('HTTP STATUS: ${response.statusCode}');
+      debugPrint('CONTENT TYPE: ${response.headers['content-type']}');
+      debugPrint('CONTENT LENGTH: ${response.contentLength}');
+      debugPrint('==========================================');
 
       debugPrint('DOWNLOAD STATUS => ${response.statusCode}');
 
@@ -185,7 +197,7 @@ class FileUtils {
         debugPrint('DOWNLOAD FAILED => ${response.statusCode} | $url');
 
         // Drain the response so the connection can be reused.
-        await response.stream.drain<void>();
+        await response.stream.timeout(downloadIdleTimeout).drain<void>();
 
         await _deleteFileSafely(tempFile);
         return null;
@@ -197,7 +209,7 @@ class FileUtils {
       final sink = tempFile.openWrite();
 
       try {
-        await response.stream.pipe(sink);
+        await response.stream.timeout(downloadIdleTimeout).pipe(sink);
       } catch (_) {
         await sink.close();
         rethrow;

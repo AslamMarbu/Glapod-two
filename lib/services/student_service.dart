@@ -1099,4 +1099,97 @@ class StudentService {
     debugPrint('English Master Verb Forms body: ${response.data}');
     return response;
   }
+
+  // ============================================================
+  // CHAPTER QUESTION BANK - FETCH QUESTION AND ANSWER PDF
+  // ============================================================
+
+  static Future<Map<String, dynamic>> fetchChapterQuestionBank(
+    dynamic chapterId,
+  ) async {
+    try {
+      final response = await DioClient.instance.get(
+        '/api/student/chapter-question-bank/${chapterId.toString()}',
+        options: Options(
+          headers: {
+            'Accept': 'application/json',
+            'Cache-Control': 'no-cache',
+            'Pragma': 'no-cache',
+          },
+        ),
+      );
+
+      final data = response.data;
+
+      if (data is Map) {
+        if (data['status'] == true) {
+          final bank = data['question_bank'];
+
+          if (bank == null) {
+            return {
+              'status': true,
+              'question_bank': null,
+              'message': data['message'] ?? 'No question bank found.',
+            };
+          }
+
+          return {
+            'status': true,
+            'question_bank': Map<String, dynamic>.from(bank),
+          };
+        }
+
+        return {
+          'status': false,
+          'message': data['message'] ?? 'Failed to load question bank.',
+        };
+      }
+
+      return {'status': false, 'message': 'Invalid server response.'};
+    } catch (e) {
+      debugPrint('CHAPTER QUESTION BANK API ERROR: $e');
+
+      return {
+        'status': false,
+        'message': 'Unable to load Chapter Question Bank. Please try again.',
+      };
+    }
+  }
+
+  static Future<List<dynamic>> fetchMenuContents(
+    dynamic chapterId,
+    dynamic menuId,
+  ) async {
+    try {
+      final response = await DioClient.instance.get(
+        '/api/study/chapter-menu-contents/'
+        '${chapterId.toString()}/${menuId.toString()}',
+      );
+
+      final data = response.data;
+
+      if (data is Map && data['status'] == true) {
+        final contents = data['contents'];
+
+        if (contents is List) {
+          return contents.map((item) {
+            final Map<String, dynamic> content = Map<String, dynamic>.from(
+              item,
+            );
+
+            return {
+              ...content,
+              'note_url': content['files'],
+              'title': content['title'],
+            };
+          }).toList();
+        }
+      }
+
+      return [];
+    } catch (e) {
+      debugPrint('FETCH MENU CONTENTS ERROR: $e');
+      return [];
+    }
+  }
 }

@@ -224,10 +224,6 @@ class _OtpVerificationPageState extends State<OtpVerificationPage>
       if (response['status'] == true) {
         String message = response['message'] ?? 'OTP resent successfully';
 
-        if (response['otp'] != null) {
-          message = '$message: ${response['otp']}';
-        }
-
         Messenger.show(context, message, type: MessageType.success);
 
         _otpController.clear();

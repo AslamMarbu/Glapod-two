@@ -13,11 +13,13 @@ import 'widgets.dart/document_card.dart';
 class NotesListingPage extends StatefulWidget {
   final dynamic chapterId;
   final String chapterTitle;
+  final dynamic menuId;
 
   const NotesListingPage({
     super.key,
     required this.chapterId,
     required this.chapterTitle,
+    this.menuId,
   });
 
   @override
@@ -38,9 +40,15 @@ class _NotesListingPageState extends State<NotesListingPage> {
   void initState() {
     super.initState();
 
-    Future.microtask(
-      () => context.read<NotesProvider>().fetchNotes(widget.chapterId),
-    );
+    Future.microtask(() {
+      final provider = context.read<NotesProvider>();
+
+      if (widget.menuId != null) {
+        provider.fetchMenuContents(widget.chapterId, widget.menuId);
+      } else {
+        provider.fetchNotes(widget.chapterId);
+      }
+    });
   }
 
   Future<void> _onFileTap(
@@ -71,6 +79,16 @@ class _NotesListingPageState extends State<NotesListingPage> {
       if (fileName.contains('.')) {
         ext = fileName.split('.').last.toLowerCase();
       }
+    }
+
+    // Fallback: use the file type returned by Laravel
+    if (ext.isEmpty) {
+      ext = (note['type'] ?? '').toString().toLowerCase().trim();
+    }
+
+    // Handle MIME types if returned by the API
+    if (ext == 'application/pdf') {
+      ext = 'pdf';
     }
 
     if (ext.contains('ppt')) {
@@ -170,44 +188,236 @@ class _NotesListingPageState extends State<NotesListingPage> {
                     themeColors[index % themeColors.length];
 
                 return Container(
-                  margin: const EdgeInsets.only(bottom: 14),
-
+                  margin: const EdgeInsets.only(bottom: 16),
                   decoration: BoxDecoration(
-                    color: Colors.white,
-
-                    borderRadius: BorderRadius.circular(22),
-
+                    borderRadius: BorderRadius.circular(20),
                     border: Border.all(
-                      color: accentColor.withOpacity(0.18),
-                      width: 2,
+                      color: accentColor.withOpacity(0.30),
+                      width: 1.5,
                     ),
-
                     boxShadow: [
                       BoxShadow(
-                        color: accentColor.withOpacity(0.25),
-                        blurRadius: 18,
-                        offset: const Offset(0, 6),
+                        color: accentColor.withOpacity(0.13),
+                        blurRadius: 12,
+                        offset: const Offset(0, 5),
                       ),
                     ],
                   ),
+                  child: Material(
+                    color: Colors.transparent,
+                    borderRadius: BorderRadius.circular(20),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () => _onFileTap(provider, note),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(20),
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              child: CustomPaint(
+                                painter: NotesCardPatternPainter(
+                                  color: accentColor,
+                                ),
+                              ),
+                            ),
+                            LayoutBuilder(
+                              builder: (context, constraints) {
+                                final compact = constraints.maxWidth < 360;
+                                final iconSize = compact ? 56.0 : 66.0;
 
-                  child: DocumentCard(
-                    title: noteTitle.isEmpty
-                        ? 'Material Part ${index + 1}'
-                        : noteTitle,
+                                return Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: compact ? 12 : 16,
+                                    vertical: compact ? 13 : 16,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        height: iconSize,
+                                        width: iconSize,
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            colors: [
+                                              accentColor,
+                                              accentColor.withOpacity(0.78),
+                                            ],
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            19,
+                                          ),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: accentColor.withOpacity(
+                                                0.24,
+                                              ),
+                                              blurRadius: 10,
+                                              offset: const Offset(0, 4),
+                                            ),
+                                          ],
+                                        ),
+                                        child: Icon(
+                                          _getDocumentIcon(noteUrl),
+                                          color: Colors.white,
+                                          size: compact ? 28 : 33,
+                                        ),
+                                      ),
 
-                    subtitle: 'Study Material',
+                                      SizedBox(width: compact ? 10 : 14),
 
-                    isDownloading: provider.isLoading(noteUrl),
+                                      Container(
+                                        height: compact ? 62 : 76,
+                                        width: 3,
+                                        decoration: BoxDecoration(
+                                          color: accentColor.withOpacity(0.35),
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                        ),
+                                      ),
 
-                    isDownloadedFuture: provider.isNoteValid(noteUrl),
+                                      SizedBox(width: compact ? 10 : 14),
 
-                    onTap: () => _onFileTap(provider, note),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            Text(
+                                              noteTitle.isEmpty
+                                                  ? 'Material Part ${index + 1}'
+                                                  : noteTitle,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: compact ? 15.5 : 18,
+                                                fontWeight: FontWeight.w900,
+                                                height: 1.18,
+                                                letterSpacing: -0.3,
+                                                color: const Color(0xFF17105E),
+                                              ),
+                                            ),
+
+                                            const SizedBox(height: 9),
+
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 10,
+                                                    vertical: 7,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: Colors.white.withOpacity(
+                                                  0.88,
+                                                ),
+                                                borderRadius:
+                                                    BorderRadius.circular(30),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  if (provider.isLoading(
+                                                    noteUrl,
+                                                  ))
+                                                    SizedBox(
+                                                      width: 14,
+                                                      height: 14,
+                                                      child:
+                                                          CircularProgressIndicator(
+                                                            strokeWidth: 2,
+                                                            color: accentColor,
+                                                          ),
+                                                    )
+                                                  else
+                                                    Icon(
+                                                      Icons.menu_book_rounded,
+                                                      size: 14,
+                                                      color: accentColor,
+                                                    ),
+                                                  const SizedBox(width: 6),
+                                                  Flexible(
+                                                    child: Text(
+                                                      provider.isLoading(
+                                                            noteUrl,
+                                                          )
+                                                          ? 'Downloading...'
+                                                          : 'Study materials',
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: compact
+                                                            ? 10
+                                                            : 11,
+                                                        fontWeight:
+                                                            FontWeight.w800,
+                                                        color: accentColor,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+
+                                      const SizedBox(width: 8),
+
+                                      Container(
+                                        height: compact ? 42 : 48,
+                                        width: compact ? 42 : 48,
+                                        decoration: BoxDecoration(
+                                          color: accentColor,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(
+                                          Icons.chevron_right_rounded,
+                                          color: Colors.white,
+                                          size: 29,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 );
               },
             ),
     );
+  }
+
+  IconData _getDocumentIcon(String url) {
+    final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+
+    if (path.endsWith('.pdf')) {
+      return Icons.picture_as_pdf_rounded;
+    }
+
+    if (path.endsWith('.ppt') || path.endsWith('.pptx')) {
+      return Icons.slideshow_rounded;
+    }
+
+    if (path.endsWith('.jpg') ||
+        path.endsWith('.jpeg') ||
+        path.endsWith('.png')) {
+      return Icons.image_rounded;
+    }
+
+    if (path.endsWith('.mp4') ||
+        path.endsWith('.mov') ||
+        path.endsWith('.avi')) {
+      return Icons.play_circle_fill_rounded;
+    }
+
+    return Icons.insert_drive_file_rounded;
   }
 
   Widget _buildShimmerLoading() {
@@ -235,5 +445,53 @@ class _NotesListingPageState extends State<NotesListingPage> {
         );
       },
     );
+  }
+}
+
+class NotesCardPatternPainter extends CustomPainter {
+  final Color color;
+
+  NotesCardPatternPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final backgroundPaint = Paint()..color = color.withOpacity(0.09);
+
+    final circlePaint = Paint()..color = color.withOpacity(0.055);
+
+    final linePaint = Paint()
+      ..color = color.withOpacity(0.08)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = Color.lerp(Colors.white, color, 0.10)!,
+    );
+
+    canvas.drawCircle(
+      Offset(size.width * 0.82, -size.height * 0.15),
+      size.width * 0.27,
+      backgroundPaint,
+    );
+
+    for (int i = 0; i < 5; i++) {
+      for (int j = 0; j < 3; j++) {
+        canvas.drawCircle(
+          Offset(size.width * 0.72 + i * 13, 18 + j * 13),
+          1.8,
+          circlePaint,
+        );
+      }
+    }
+
+    canvas.drawCircle(Offset(size.width - 45, size.height + 5), 30, linePaint);
+
+    canvas.drawCircle(Offset(size.width - 45, size.height + 5), 20, linePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant NotesCardPatternPainter oldDelegate) {
+    return oldDelegate.color != color;
   }
 }

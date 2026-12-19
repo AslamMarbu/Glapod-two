@@ -490,7 +490,7 @@ class _StudentDashboardPageState extends State<StudentDashboardPage> {
                             ),
                       const SizedBox(height: 2),
                       const Text(
-                        "Let's continue learning",
+                        "Your Digital Knowledge Space",
                         style: TextStyle(color: Colors.grey, fontSize: 14),
                       ),
 

@@ -51,12 +51,10 @@ class _PredictionPageState extends State<PredictionPage> {
   late PageController _sliderController;
 
   Timer? _autoSlideTimer;
-
   int _currentSliderIndex = 0;
-
   int _sliderBasePage = 10000;
-
   bool _showOtherSections = false;
+  bool _isLevelSheetOpen = false;
 
   @override
   void initState() {
@@ -207,11 +205,9 @@ class _PredictionPageState extends State<PredictionPage> {
     _autoSlideTimer?.cancel();
 
     _autoSlideTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (!mounted) return;
+      if (!mounted || _isLevelSheetOpen) return;
 
-      if (!_sliderController.hasClients) {
-        return;
-      }
+      if (!_sliderController.hasClients) return;
 
       _sliderController.nextPage(
         duration: const Duration(milliseconds: 500),
@@ -935,6 +931,9 @@ class _PredictionPageState extends State<PredictionPage> {
     PredictionProvider pp,
     Function(String) onLevelSelected,
   ) {
+    setState(() {
+      _isLevelSheetOpen = true;
+    });
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -1052,7 +1051,13 @@ class _PredictionPageState extends State<PredictionPage> {
           ),
         );
       },
-    );
+    ).whenComplete(() {
+      if (mounted) {
+        setState(() {
+          _isLevelSheetOpen = false;
+        });
+      }
+    });
   }
 
   Widget _buildLevelButton(String text) {

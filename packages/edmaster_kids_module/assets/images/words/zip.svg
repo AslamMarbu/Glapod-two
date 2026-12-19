@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+    <circle cx="60" cy="60" r="54" fill="#E0F2FE"/>
+    <path d="M20 20 L48 20 L56 54 L56 102 L20 102 Z" fill="#2563EB" stroke="#1E3A8A" stroke-width="3"/>
+    <path d="M100 20 L72 20 L64 54 L64 102 L100 102 Z" fill="#2563EB" stroke="#1E3A8A" stroke-width="3"/>
+    <g stroke="#CBD5E1" stroke-width="4" stroke-linecap="round">
+      <line x1="48" y1="26" x2="54" y2="26"/>
+      <line x1="50" y1="35" x2="56" y2="35"/>
+      <line x1="52" y1="44" x2="58" y2="44"/>
+      <line x1="72" y1="26" x2="66" y2="26"/>
+      <line x1="70" y1="35" x2="64" y2="35"/>
+      <line x1="68" y1="44" x2="62" y2="44"/>
+    </g>
+    <g stroke="#E2E8F0" stroke-width="4" stroke-linecap="round">
+      <line x1="55" y1="68" x2="65" y2="68"/>
+      <line x1="55" y1="76" x2="65" y2="76"/>
+      <line x1="55" y1="84" x2="65" y2="84"/>
+      <line x1="55" y1="92" x2="65" y2="92"/>
+    </g>
+    <rect x="52" y="48" width="16" height="16" rx="4" fill="#FACC15" stroke="#B45309" stroke-width="2.5"/>
+    <path d="M55 62 L65 62 L68 82 C68 86, 52 86, 52 82 Z" fill="#FDE047" stroke="#B45309" stroke-width="2.5"/>
+    <circle cx="60" cy="76" r="3" fill="#B45309"/>
+  </svg>

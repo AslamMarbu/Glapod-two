@@ -1,0 +1,28 @@
+name: edmaster_kids_module
+description: Pure offline Flutter/Dart EdMaster KIDS module — full colorful 3D toy UI, A-Z strict 4-line animated tracing, 39 custom word artworks (6 JPG + 33 SVG), 130 words, 1-100 numbers, Alphabet & Numbers maps, Roman numerals I-C, 451 Indian kid voice MP3s + 5 WAV SFX, WOW star popups, and parent insights.
+version: 2.0.0
+publish_to: none
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+  flutter: '>=3.19.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  audioplayers: ^6.1.0
+  flutter_tts: ^4.2.0
+  shared_preferences: ^2.3.2
+  flutter_svg: ^2.0.10+1
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/curriculum/alphabet_a_to_z.json
+    - assets/curriculum/numbers_1_to_100.json
+    - assets/images/edmaster_logo.png
+    - assets/images/kids_writing_transparent.png
+    - assets/images/start_bg_mobile.jpg
+    - assets/images/start_bg_desktop.jpg
+    - assets/images/words/
+    - assets/audio/
